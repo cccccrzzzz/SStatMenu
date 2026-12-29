@@ -11,6 +11,8 @@ import SwiftUI
         try await Task.sleep(for: .seconds(fullHistory ? 64.0 : 4.5))
         guard let current = monitor.latest, current.cpu != nil, current.memoryUsed != nil, current.diskFree != nil
         else { throw CocoaError(.coderReadCorrupt) }
+        print("Pressure", current.memoryPressure?.label ?? "—", "compressed", Readout.capacity(current.compressed, ram: true),
+              "swap", Readout.capacity(current.swapUsed, ram: true), "samples", monitor.history.samples.count)
         for theme in [ColorScheme.light, .dark] {
             for section in Metric.allCases.map(Optional.some) + [nil] {
                 monitor.showSettings = section == nil

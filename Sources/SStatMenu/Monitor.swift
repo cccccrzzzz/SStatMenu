@@ -23,20 +23,31 @@ enum Metric: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .cpu: "CPU 使用率"
-        case .memory: "已用内存"
+        case .memory: "内存压力"
         case .network: "网络速率"
         case .disk: "系统盘使用率"
         }
     }
 }
 
+extension MemoryPressure {
+    var label: String {
+        switch self {
+        case .normal: "正常"
+        case .warning: "警告"
+        case .critical: "严重"
+        }
+    }
+}
+
 enum StatusMode: String, CaseIterable, Identifiable {
-    case icon, cpu, memory, network
+    case icon, cpu, pressure, memory, network
     var id: Self { self }
     var label: String {
         switch self {
         case .icon: "仅图标"
         case .cpu: "CPU 使用率"
+        case .pressure: "内存压力"
         case .memory: "内存使用率"
         case .network: "下载速率"
         }
@@ -45,14 +56,15 @@ enum StatusMode: String, CaseIterable, Identifiable {
         switch self {
         case .icon: "图标"
         case .cpu: "CPU"
-        case .memory: "内存"
+        case .pressure: "内存压力"
+        case .memory: "内存占用"
         case .network: "下载"
         }
     }
     var symbol: String {
         switch self {
         case .cpu, .icon: "waveform.path.ecg"
-        case .memory: "memorychip"
+        case .memory, .pressure: "memorychip"
         case .network: "arrow.down"
         }
     }
@@ -60,6 +72,7 @@ enum StatusMode: String, CaseIterable, Identifiable {
         switch self {
         case .icon: ""
         case .cpu: Readout.percent(sample?.cpu)
+        case .pressure: sample?.memoryPressure?.label ?? "—"
         case .memory: Readout.percent(sample?.memoryRatio)
         case .network: Readout.rate(sample?.download)
         }
@@ -75,10 +88,11 @@ extension SystemSample {
         guard let diskTotal, let diskFree, diskTotal > 0 else { return nil }
         return 1 - min(1, Double(diskFree) / Double(diskTotal))
     }
-    func value(for metric: Metric) -> Double? {
+    // Pressure is categorical and has its own timeline.
+    func continuousValue(for metric: Metric) -> Double? {
         switch metric {
         case .cpu: cpu
-        case .memory: memoryRatio
+        case .memory: nil
         case .network: download
         case .disk: diskRatio
         }
@@ -98,7 +112,10 @@ enum Readout {
 
     static func capacity(_ bytes: UInt64?, ram: Bool = false, precise: Bool = true) -> String {
         guard let bytes else { return "—" }
+        if bytes == 0 { return "0 B" }
         let base: Double = ram ? 1024 : 1000
+        if Double(bytes) < base { return "\(bytes) B" }
+        if Double(bytes) < base * base { return number(Double(bytes) / base, decimals: 0) + " KB" }
         let divisor = base * base * base
         let gb = Double(bytes) / divisor
         if gb >= base { return number(gb / base, decimals: 2) + " TB" }
@@ -128,13 +145,24 @@ enum Readout {
 
 struct History {
     private(set) var samples: [SystemSample] = []
-    private(set) var capacity: Int
+    let interval: Int
+    let capacity: Int
     init(interval: Int) {
-        capacity = 60 / max(interval, 1) + 1
+        self.interval = max(interval, 1)
+        capacity = 60 / self.interval + 1
     }
     mutating func record(_ sample: SystemSample) {
         samples.append(sample)
         if samples.count > capacity { samples.removeFirst(samples.count - capacity) }
+    }
+    // Start with ten seconds of space, then expand as samples arrive, up to a minute.
+    var visibleColumns: Int { min(capacity, max(samples.count, 10 / interval + 1)) }
+    var visibleSeconds: Int { (visibleColumns - 1) * interval }
+
+    /// Columns are anchored at the newest sample. Do not invent a value during warmup.
+    func sample(atColumn column: Int) -> SystemSample? {
+        let index = column - (visibleColumns - samples.count)
+        return samples.indices.contains(index) ? samples[index] : nil
     }
     func scale(for metric: Metric) -> Double {
         guard metric == .network else { return 1 }

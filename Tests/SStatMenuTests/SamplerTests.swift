@@ -4,6 +4,15 @@ import Testing
 
 @Suite("系统采样")
 struct SamplerTests {
+    @Test func kernelPressureIsADispatchFlag() {
+        #expect(MemoryPressure(kernelValue: 1) == .normal)
+        #expect(MemoryPressure(kernelValue: 2) == .warning)
+        #expect(MemoryPressure(kernelValue: 4) == .critical)
+        for unsupported: UInt32 in [0, 3, 5, 8, .max] {
+            #expect(MemoryPressure(kernelValue: unsupported) == nil)
+        }
+    }
+
     @Test func cpuRequiresTwoDistinctSamples() {
         let a = CPUTicks(user: 9, system: 11, idle: 50, nice: 1)
         #expect(a.usage(since: nil) == nil)

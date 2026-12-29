@@ -1,10 +1,36 @@
 import Darwin
+import Dispatch
 import Foundation
+
+enum MemoryPressure: Sendable, CaseIterable {
+    case normal, warning, critical
+
+    // The sysctl exports dispatch flags, not the kernel's internal ordinal.
+    init?(kernelValue: UInt32) {
+        switch UInt(kernelValue) {
+        case DispatchSource.MemoryPressureEvent.normal.rawValue: self = .normal
+        case DispatchSource.MemoryPressureEvent.warning.rawValue: self = .warning
+        case DispatchSource.MemoryPressureEvent.critical.rawValue: self = .critical
+        default: return nil
+        }
+    }
+
+    static func read() -> Self? {
+        var flag: UInt32 = 0
+        var size = MemoryLayout<UInt32>.size
+        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &flag, &size, nil, 0) == 0,
+              size == MemoryLayout<UInt32>.size else { return nil }
+        return Self(kernelValue: flag)
+    }
+}
 
 struct SystemSample: Sendable {
     let cpu: Double?             // Fraction of aggregate non-idle ticks (0...1).
     let memoryUsed: UInt64?      // Physical bytes, estimated from VM page counts.
     let memoryTotal: UInt64
+    let memoryPressure: MemoryPressure?
+    let compressed: UInt64?      // Physical bytes occupied by the compressor.
+    let swapUsed: UInt64?        // Bytes on disk, independent of physical RAM usage.
     let diskFree: UInt64?
     let diskTotal: UInt64?
     let download: Double?        // Bytes per second, nil until two samples overlap.
@@ -16,6 +42,7 @@ struct SystemSampler: Sendable {
     private var lastCPU: CPUTicks?
     private var lastNetwork: NetworkCounters?
     private let memoryTotal = ProcessInfo.processInfo.physicalMemory
+    private let pageSize = UInt64(getpagesize())
 
     init() {}
 
@@ -30,13 +57,17 @@ struct SystemSampler: Sendable {
             lastNetwork = network
         }
 
+        let vm = memoryStatistics(host)
         var disk = statfs()
         let hasDisk = statfs("/", &disk) == 0 && disk.f_bsize > 0 && disk.f_blocks > 0
         let block = UInt64(disk.f_bsize)
         return SystemSample(
             cpu: ticks?.usage(since: lastCPU),
-            memoryUsed: memoryUsage(host),
+            memoryUsed: vm.map { Self.usedBytes($0, pageSize: pageSize, total: memoryTotal) },
             memoryTotal: memoryTotal,
+            memoryPressure: MemoryPressure.read(),
+            compressed: vm.map { UInt64($0.compressor_page_count) * pageSize },
+            swapUsed: Self.swapUsage(),
             diskFree: hasDisk ? min(disk.f_bavail, disk.f_blocks) * block : nil,
             diskTotal: hasDisk ? disk.f_blocks * block : nil,
             download: rates?.down,
@@ -44,7 +75,15 @@ struct SystemSampler: Sendable {
         )
     }
 
-    private func memoryUsage(_ host: host_t) -> UInt64? {
+    private static func swapUsage() -> UInt64? {
+        var swap = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        guard sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0,
+              size == MemoryLayout<xsw_usage>.size else { return nil }
+        return swap.xsu_used
+    }
+
+    private func memoryStatistics(_ host: host_t) -> vm_statistics64_data_t? {
         var vm = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: vm) / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &vm) { ptr in
@@ -53,7 +92,7 @@ struct SystemSampler: Sendable {
             }
         }
         guard result == KERN_SUCCESS else { return nil }
-        return Self.usedBytes(vm, pageSize: UInt64(getpagesize()), total: memoryTotal)
+        return vm
     }
 
     static func usedBytes(_ vm: vm_statistics64_data_t, pageSize: UInt64, total: UInt64) -> UInt64 {

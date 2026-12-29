@@ -23,7 +23,15 @@ struct SStatMenuApp {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if CommandLine.arguments.contains("--check-panel") {
+            monitor.start()
+            Task { await checkPanels(monitor) }
+            return
+        }
+        #else
         item.autosaveName = "SStatMenu"
+        #endif
         let button = item.button
         button?.target = self
         button?.action = #selector(toggle)
@@ -38,9 +46,7 @@ struct SStatMenuApp {
         updateButton()
         monitor.start()
         #if DEBUG
-        if CommandLine.arguments.contains("--check-panel") {
-            Task { await checkPanels(monitor) }
-        } else if CommandLine.arguments.contains("--check-popover") {
+        if CommandLine.arguments.contains("--check-popover") {
             Task {
                 try? await Task.sleep(for: .milliseconds(400))
                 popover.animates = false
@@ -69,7 +75,8 @@ struct SStatMenuApp {
         let title = mode.readout(monitor.latest)
         if button.title != title { button.title = title }
         if let latest = monitor.latest {
-            button.toolTip = "CPU \(Readout.percent(latest.cpu))    内存 \(Readout.percent(latest.memoryRatio))\n↓ \(Readout.rate(latest.download))    ↑ \(Readout.rate(latest.upload))"
+            button.toolTip = "CPU \(Readout.percent(latest.cpu))    内存压力 \(latest.memoryPressure?.label ?? "—")"
+                + "    占用 \(Readout.percent(latest.memoryRatio))\n↓ \(Readout.rate(latest.download))    ↑ \(Readout.rate(latest.upload))"
         }
     }
 
@@ -122,6 +129,9 @@ struct SStatMenuApp {
     @objc private func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) {
         monitor.stop()
+        #if DEBUG
+        if CommandLine.arguments.contains("--check-panel") { return }
+        #endif
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NSStatusBar.system.removeStatusItem(item)
     }
