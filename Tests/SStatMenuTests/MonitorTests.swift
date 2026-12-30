@@ -25,6 +25,86 @@ struct MonitorTests {
         #expect(Readout.capacity(500_000_000_000) == "500.0 GB")
         #expect(point(nil).memoryRatio == 0.75)
         #expect(point(nil).diskRatio == 0.8)
+        #expect(point(nil).diskUsed == 400_000_000_000)
+        #expect([Double]().mean == nil)
+        #expect([point(nil), point(0.25), point(0.75)].compactMap(\.cpu).mean == 0.5)
+    }
+
+    @Test func menuMarksUseOnlyBoundedQuantities() {
+        let sample = point(0.42, down: 1_500_000, pressure: .normal)
+        #expect(MenuMark(glyph: .orbit, mode: .memory, sample: sample).percent == 75)
+        #expect(MenuMark(glyph: .orbit, mode: .cpu, sample: sample).percent == 42)
+        #expect(MenuMark(glyph: .orbit, mode: .cpu, sample: point(1.2)).percent == 100)
+        #expect(MenuMark(glyph: .orbit, mode: .cpu, sample: point(.nan)).percent == nil)
+        for mode in [StatusMode.icon, .network, .pressure] {
+            #expect(MenuMark(glyph: .orbit, mode: mode, sample: sample).percent == nil)
+            #expect(MenuMark(glyph: .dial, mode: mode, sample: sample).percent == nil)
+        }
+        #expect(MenuMark(glyph: .dial, mode: .cpu, sample: sample).percent == 42)
+        #expect(MenuMark(glyph: .bars, mode: .cpu, sample: sample)
+                == MenuMark(glyph: .bars, mode: .cpu, sample: point(0.92)))
+    }
+
+    @Test @MainActor func glyphsHaveTemplateMasksAtBothScales() throws {
+        for glyph in MenuGlyph.allCases {
+            let image = glyph.image(percent: 75)
+            #expect(image.isTemplate)
+            #expect(image.size == CGSize(width: 18, height: 18))
+            for scale in [1, 2] {
+                let renderer = ImageRenderer(content: Image(nsImage: image).renderingMode(.template))
+                renderer.scale = CGFloat(scale)
+                let bitmap = try NSBitmapImageRep(cgImage: #require(renderer.cgImage))
+                #expect(bitmap.pixelsWide == 18 * scale)
+                #expect(bitmap.pixelsHigh == 18 * scale)
+                var painted = 0
+                for y in 0..<bitmap.pixelsHigh {
+                    for x in 0..<bitmap.pixelsWide {
+                        if let pixel = bitmap.colorAt(x: x, y: y), pixel.alphaComponent > 0.15 {
+                            painted += 1
+                        }
+                    }
+                }
+                #expect(painted > 24 * scale * scale)
+                #expect(painted < 180 * scale * scale)
+            }
+        }
+    }
+
+    @Test @MainActor func dialNeedleMovesFromLeftOverTheTopToRight() throws {
+        // Subtract the neutral template so only the needle contributes.
+        func mask(_ percent: Int?) throws -> [CGFloat] {
+            let image = MenuGlyph.dial.image(percent: percent)
+            let renderer = ImageRenderer(content: Image(nsImage: image).renderingMode(.template))
+            renderer.scale = 2
+            let bitmap = try NSBitmapImageRep(cgImage: #require(renderer.cgImage))
+            return (0..<36 * 36).map { bitmap.colorAt(x: $0 % 36, y: $0 / 36)?.alphaComponent ?? 0 }
+        }
+        let base = try mask(nil)
+        for percent in [0, 25, 50, 75, 100] {
+            let current = try mask(percent)
+            var dx: CGFloat = 0, dy: CGFloat = 0, area: CGFloat = 0
+            for i in base.indices {
+                let alpha = max(0, current[i] - base[i])
+                dx += (CGFloat(i % 36) + 0.5 - 18) * alpha
+                dy += (CGFloat(i / 36) + 0.5 - 20.6) * alpha
+                area += alpha
+            }
+            try #require(area > 8)
+            let angle = (150 + CGFloat(percent) * 2.4) * CGFloat.pi / 180
+            #expect(dx * cos(angle) + dy * sin(angle) > area * 4)
+            #expect(abs(dx * sin(angle) - dy * cos(angle)) < area)
+        }
+    }
+
+    @Test @MainActor func missingInstrumentNeverGainsAPointerDuringTransition() {
+        for style in PanelStyle.allCases {
+            var face = InstrumentFace(fraction: nil, markings: ["0", "100"], style: style)
+            face.animatableData = 0.5
+            #expect(face.fraction == nil)
+            face.fraction = 0.25
+            face.animatableData = 0.75
+            #expect(face.fraction == 0.75)
+        }
     }
 
     @Test func pressureIsIndependentOfUsage() {
@@ -81,10 +161,10 @@ struct MonitorTests {
             #expect(!normal.isEmpty && normal.count < warning.count)
             #expect(warning.count < critical.count)
             #expect(column(12).isEmpty)
-            let green = try #require(normal.first)
+            let silver = try #require(normal.first)
             let amber = try #require(warning.first)
             let red = try #require(critical.first)
-            #expect(green.greenComponent > green.redComponent)
+            #expect(abs(silver.greenComponent - silver.redComponent) < 0.02)
             #expect(amber.redComponent > amber.greenComponent && amber.greenComponent > amber.blueComponent)
             #expect(red.redComponent > red.greenComponent)
         }
@@ -95,6 +175,8 @@ struct MonitorTests {
         #expect(Readout.rate(-1) == "—")
         #expect(Readout.rate(0) == "0 B/s")
         #expect(Readout.rate(12_400) == "12.4 KB/s")
+        #expect(Readout.rate(999_499) == "999 KB/s")
+        #expect(Readout.rate(999_500) == "1.0 MB/s")
         #expect(Readout.rate(1_500_000) == "1.5 MB/s")
         #expect(Readout.uptime(90_000) == "1 天 1 小时")
     }
@@ -118,6 +200,45 @@ struct MonitorTests {
         #expect(history.scale(for: .network) >= 650_000)
         history.record(point(0.1, down: 900_000, up: 0))
         #expect(history.scale(for: .network) >= 900_000)
+        history.record(point(0.1, down: .infinity, up: 1_500_000))
+        #expect(history.scale(for: .network) == 2_000_000)
+        #expect(InstrumentReading(metric: .network, history: history).fraction == nil)
+    }
+
+    @Test func instrumentTracksTheRightMeasurement() {
+        var history = History(interval: 5)
+        let empty = InstrumentReading(metric: .cpu, history: history)
+        #expect(empty.fraction == nil)
+        #expect(empty.number == "—")
+        history.record(point(1, pressure: .critical))
+        let cpu = InstrumentReading(metric: .cpu, history: history)
+        #expect(cpu.fraction == 1)
+        #expect(cpu.number == "100.0")
+        #expect(cpu.markings == (0...10).map { String($0 * 10) })
+        let memory = InstrumentReading(metric: .memory, history: history)
+        #expect(memory.fraction == 0.75)
+        #expect(memory.number == "75.0")
+        #expect(InstrumentReading(metric: .disk, history: history).fraction == 0.8)
+        history.record(point(0))
+        #expect(InstrumentReading(metric: .cpu, history: history).fraction == 0)
+    }
+
+    @Test func networkDialKeepsDistinctLabelsAcrossUnitBoundaries() {
+        var history = History(interval: 5)
+        history.record(point(0.1, down: 1_500_000, up: 200))
+        let network = InstrumentReading(metric: .network, history: history)
+        #expect(network.markings == ["0", "400K", "800K", "1.2M", "1.6M", "2M"])
+        #expect(network.number == "1.5")
+        #expect(network.unit == "MB/s")
+        #expect(network.fraction == 0.75)
+        for peak in [0.0, 1000, 1001, 50_000, 500_100, 999_999, 1_000_001, 1_800_000_000, 5e12] {
+            var window = History(interval: 5)
+            window.record(point(nil, down: peak / 3, up: peak))
+            let current = InstrumentReading(metric: .network, history: window)
+            #expect(Set(current.markings).count == 6)
+            #expect(current.fraction == (peak / 3) / window.scale(for: .network))
+            #expect(window.scale(for: .network) >= peak)
+        }
     }
 
     @Test @MainActor func optionsAndSymbols() {
@@ -128,18 +249,25 @@ struct MonitorTests {
         let monitor = Monitor(defaults: defaults)
         #expect(monitor.interval == 2)
         #expect(monitor.mode == .cpu)
+        #expect(monitor.glyph == .dial)
+        #expect(monitor.panelStyle == .dial)
+        monitor.glyph = .orbit
+        monitor.panelStyle = .ruler
+        #expect(Monitor(defaults: defaults).glyph == .orbit)
+        #expect(Monitor(defaults: defaults).panelStyle == .ruler)
         monitor.changeInterval(3)
         #expect(monitor.interval == 2)
         monitor.changeInterval(5)
         monitor.stop()
         monitor.mode = .memory
         #expect(Monitor(defaults: defaults).mode == .memory)
+        #expect(Monitor(defaults: defaults).selected == .memory)
         monitor.mode = .pressure
         #expect(Monitor(defaults: defaults).mode == .pressure)
         #expect(Monitor(defaults: defaults).interval == 5)
         #expect(StatusMode.memory.readout(point(nil)) == "75%")
         #expect(StatusMode.icon.readout(nil).isEmpty)
-        for icon in Metric.allCases.map(\.symbol) + StatusMode.allCases.map(\.symbol) + ["slider.horizontal.3", "clock", "checkmark"] {
+        for icon in ["slider.horizontal.3", "clock", "checkmark", "arrow.up.right", "arrow.up"] {
             #expect(NSImage(systemSymbolName: icon, accessibilityDescription: nil) != nil)
         }
     }

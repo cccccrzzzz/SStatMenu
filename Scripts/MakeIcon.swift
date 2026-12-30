@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 
 // All artwork uses a 1024-point, bottom-left origin. Rasterize large and small
-// variants separately so the signal stays legible in Finder's list view.
+// variants separately so the dial stays legible in Finder's list view.
 let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 let bounds = CGRect(x: 0, y: 0, width: 1024, height: 1024)
 
@@ -70,119 +70,135 @@ func tilePath() -> CGPath {
     return path
 }
 
-func signalPath() -> CGPath {
-    let wave = CGMutablePath()
-    wave.move(to: CGPoint(x: 220, y: 503))
-    wave.addLine(to: CGPoint(x: 269, y: 503))
-    wave.addCurve(to: CGPoint(x: 399, y: 708), control1: CGPoint(x: 335, y: 503),
-                  control2: CGPoint(x: 336, y: 708))
-    wave.addCurve(to: CGPoint(x: 536, y: 316), control1: CGPoint(x: 463, y: 708),
-                  control2: CGPoint(x: 473, y: 316))
-    wave.addCurve(to: CGPoint(x: 674, y: 609), control1: CGPoint(x: 604, y: 316),
-                  control2: CGPoint(x: 610, y: 609))
-    wave.addCurve(to: CGPoint(x: 770, y: 503), control1: CGPoint(x: 716, y: 609),
-                  control2: CGPoint(x: 727, y: 503))
-    wave.addLine(to: CGPoint(x: 804, y: 503))
-    return wave
-}
-
 func render(compact: Bool) -> CGImage {
     let pixels = compact ? 256 : 2048
     let context = bitmap(pixels)
     let scale = CGFloat(pixels) / bounds.width
     context.scaleBy(x: scale, y: scale)
     let tile = tilePath()
-    let signal = signalPath()
-    let width: CGFloat = compact ? 99 : 84
-    func tube(_ lineWidth: CGFloat) -> CGPath {
-        // Inset a wider stroke to round the inside of each tight bend.
-        let outer = signal.copy(strokingWithWidth: lineWidth + 20, lineCap: .round,
-                                lineJoin: .round, miterLimit: 1).normalized(using: .winding)
-        let rim = outer.copy(strokingWithWidth: 20, lineCap: .round, lineJoin: .round, miterLimit: 1)
-        return outer.subtracting(rim, using: .winding)
+    let center = CGPoint(x: 512, y: compact ? 470 : 512)
+
+    func circle(_ radius: CGFloat) -> CGPath {
+        CGPath(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                 width: radius * 2, height: radius * 2), transform: nil)
+    }
+    func point(_ radius: CGFloat, _ degrees: CGFloat) -> CGPoint {
+        let angle = degrees * .pi / 180
+        return CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+    }
+    func surface(_ radius: CGFloat, _ colors: [Int], angle: CGFloat = 128) {
+        context.inside(circle(radius)) {
+            context.wash(colors.map { ink($0) }, from: point(radius, angle), to: point(radius, angle + 180))
+        }
+    }
+    func shadow(_ path: CGPath, y: CGFloat, blur: CGFloat) {
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: y * scale), blur: blur * scale,
+                          color: ink(0, 0.70))
+        context.addPath(path)
+        context.setFillColor(ink(0x111113))
+        context.fillPath()
+        context.restoreGState()
     }
 
-    // A soft contact shadow remains outside the navy glass.
-    context.saveGState()
-    context.setShadow(offset: CGSize(width: 0, height: -13 * scale), blur: 24 * scale,
-                      color: ink(0x021336, 0.36))
-    context.setFillColor(ink(0x061331))
-    context.addPath(tile)
-    context.fillPath()
-    context.restoreGState()
+    shadow(tile, y: -12, blur: 25)
     context.inside(tile) {
-        context.wash([ink(0x234E91), ink(0x0C2451), ink(0x04102D), ink(0x092C52)],
-                     from: CGPoint(x: 302, y: 925), to: CGPoint(x: 659, y: 106))
-        context.glow(0x608BFF, 0.37, at: CGPoint(x: 148, y: 823), radius: 460)
-        context.glow(0x008BAF, 0.28, at: CGPoint(x: 838, y: 117), radius: 470)
-        context.glow(0x012149, 0.50, at: CGPoint(x: 334, y: 349), radius: 422)
-        context.edge(tile, offset: CGSize(width: 3, height: -8), blur: 32, color: ink(0x7BB9FF, 0.36))
-        context.edge(tile, offset: CGSize(width: 0, height: 10), blur: 16, color: ink(0x00152D, 0.6))
-
-        // Grazing light on the outer bevel and a faint reflection of the signal.
-        let rim = tile.copy(strokingWithWidth: 10, lineCap: .butt, lineJoin: .round, miterLimit: 1)
-        context.inside(rim) {
-            context.wash([ink(0xE4FFFF, 0.86), ink(0x92CCFF, 0.27), ink(0x367CCE, 0.09),
-                          ink(0x88F9FF, 0.48)], from: CGPoint(x: 265, y: 908),
-                         to: CGPoint(x: 735, y: 112))
+        context.wash([ink(0x505054), ink(0x28282C), ink(0x121214), ink(0x29292B)],
+                     from: CGPoint(x: 260, y: 930), to: CGPoint(x: 676, y: 100))
+        context.glow(0xFFFFFF, 0.14, at: CGPoint(x: 155, y: 865), radius: 410)
+        context.edge(tile, offset: CGSize(width: 2, height: -8), blur: 23, color: ink(0xFFFFFF, 0.22))
+        context.edge(tile, offset: CGSize(width: 0, height: 10), blur: 17, color: ink(0, 0.78))
+        let edge = tile.copy(strokingWithWidth: 8, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        context.inside(edge) {
+            context.wash([ink(0xFFFFFF, 0.65), ink(0xF5F5F5, 0.09), ink(0xFFFFFF, 0.28)],
+                         from: CGPoint(x: 341, y: 890), to: CGPoint(x: 727, y: 120))
         }
-        context.saveGState()
-        context.setShadow(offset: .zero, blur: 84 * scale, color: ink(0x11FBDD, 0.58))
-        context.setFillColor(ink(0x146679))
-        context.addPath(tube(width - 4))
-        context.fillPath()
-        context.restoreGState()
     }
 
-    // The darker, offset silhouette is the refracted lower edge of the wave.
-    let face = tube(width)
-    let high = CGPoint(x: 455, y: 748)
-    let low = CGPoint(x: 570, y: 274)
-    if !compact {
-        context.saveGState()
-        context.translateBy(x: 0, y: -11)
-        context.setShadow(offset: CGSize(width: 0, height: -14 * scale), blur: 20 * scale,
-                          color: ink(0x000B2A, 0.68))
-        context.addPath(face)
-        context.setFillColor(ink(0x007B9D))
-        context.fillPath()
-        context.setShadow(offset: .zero, blur: 0, color: nil)
-        context.inside(face) {
-            context.wash([ink(0x159E98), ink(0x006B88), ink(0x39BCD8)], from: high, to: low)
-            context.glow(0x6DFFF4, 0.73, at: CGPoint(x: 570, y: 254), radius: 107)
-            context.glow(0x42D8F9, 0.68, at: CGPoint(x: 211, y: 455), radius: 82)
+    let handAngle: CGFloat = 52
+    if compact {
+        // At 16 and 32 px the open scale and hand carry the entire silhouette.
+        context.setLineWidth(75)
+        context.setLineCap(.round)
+        context.setStrokeColor(ink(0xFAFAFC))
+        context.addArc(center: center, radius: 305, startAngle: .pi * 7/6, endAngle: -.pi/6, clockwise: true)
+        context.strokePath()
+    } else {
+        // Alternating bevels give the satin silver rim a bright upper lip
+        // and a dark contact line against the recessed dial.
+        shadow(circle(351), y: -13, blur: 20)
+        surface(351, [0x050506, 0x29292B, 0x646466], angle: 90)
+        surface(345, [0xFFFFFF, 0x9C9CA1, 0xF1F1F4, 0x616165, 0xCCCCCF, 0x68686B])
+        surface(339, [0xF9F9FA, 0xC6C6C8, 0x7A7A7E, 0xD8D8DA, 0xF9F9FA, 0xA3A3A7, 0xECECEF], angle: 41)
+        surface(317, [0x626267, 0xAFAFB2, 0x363638, 0xEEEEF0])
+        surface(311, [0x070709, 0x37373A, 0x68686B])
+        surface(304, [0x424245, 0x222224, 0x111113, 0x1F1F22], angle: 112)
+        context.edge(circle(304), offset: CGSize(width: 2, height: -10), blur: 24, color: ink(0, 0.85))
+        context.inside(circle(302)) {
+            context.glow(0xFFFFFF, 0.09, at: point(140, 127), radius: 260)
         }
-        context.restoreGState()
     }
-    context.inside(face) {
-        context.wash([ink(0xF4FFFE), ink(0x87FFE0), ink(0x38F5DA), ink(0x32DAFF)],
-                     from: high, to: low)
-        if !compact {
-            context.inside(tube(width - 7)) {
-                context.wash([ink(0x9CFFDF), ink(0x3CF4B9), ink(0x00C9B7), ink(0x13ABE8)],
-                             from: high, to: low)
-                context.glow(0xBDFFEF, 0.90, at: CGPoint(x: 222, y: 529), radius: 153)
-                context.glow(0xACFFDC, 0.90, at: CGPoint(x: 671, y: 657), radius: 141)
-                context.glow(0x72FFF9, 0.90, at: CGPoint(x: 811, y: 502), radius: 106)
-                // A single window reflection continues across both crests.
-                let light = CGMutablePath()
-                light.move(to: CGPoint(x: 0, y: 385))
-                light.addCurve(to: CGPoint(x: 1024, y: 652), control1: CGPoint(x: 316, y: 435),
-                               control2: CGPoint(x: 437, y: 633))
-                light.addLine(to: CGPoint(x: 1024, y: 1024))
-                light.addLine(to: CGPoint(x: 0, y: 1024))
-                light.closeSubpath()
-                context.inside(light) {
-                    context.wash([ink(0xF1FFFB, 0.34), ink(0xE6FFFC, 0.04)],
-                                 from: CGPoint(x: 449, y: 550), to: CGPoint(x: 397, y: 745))
-                }
-            }
-            context.edge(face, offset: CGSize(width: -5, height: 13), blur: 18, color: ink(0x005D93, 0.45))
-            context.edge(face, offset: CGSize(width: 6, height: -9), blur: 13, color: ink(0xE8FFFF, 0.85))
-            context.edge(face, offset: CGSize(width: -1, height: 3), blur: 5, color: ink(0x9CFFFF, 0.86))
-            context.glow(0xFFFFFF, 0.81, at: CGPoint(x: 364, y: 743), radius: 53)
-            context.glow(0xE8FFFF, 0.84, at: CGPoint(x: 658, y: 654), radius: 37)
+
+    let divisions = compact ? 4 : 60
+    for index in 0...divisions {
+        let degrees = 210 - 240 * CGFloat(index) / CGFloat(divisions)
+        let major = compact || index.isMultiple(of: 6)
+        let half = index.isMultiple(of: 3)
+        let outer: CGFloat = compact ? 293 : 275
+        let inner: CGFloat = compact ? 217 : (major ? 220 : (half ? 242 : 254))
+        context.move(to: point(inner, degrees))
+        context.addLine(to: point(outer, degrees))
+        context.setLineWidth(compact ? 44 : (major ? 14 : (half ? 6 : 4)))
+        context.setLineCap(compact ? .round : .butt)
+        context.setStrokeColor(ink(major ? 0xFDFDFF : 0xBCBCC1))
+        context.strokePath()
+    }
+
+    if compact {
+        context.setLineWidth(66)
+        context.setLineCap(.round)
+        context.setStrokeColor(ink(0xFFFFFF))
+        context.move(to: center)
+        context.addLine(to: point(210, handAngle))
+        context.strokePath()
+        context.addPath(circle(74))
+        context.setFillColor(ink(0xFFFFFF))
+        context.fillPath()
+    } else {
+        // The two polished facets meet along the centre of the hand.
+        let hand = CGMutablePath()
+        let tip = point(235, handAngle)
+        let back = point(86, handAngle + 180)
+        let left = point(35, handAngle + 90)
+        hand.move(to: tip)
+        hand.addLine(to: left)
+        hand.addLine(to: back)
+        hand.addLine(to: point(35, handAngle - 90))
+        hand.closeSubpath()
+        shadow(hand, y: -9, blur: 9)
+        context.inside(hand) {
+            context.wash([ink(0xFFFFFF), ink(0xA1A1A4), ink(0xFFFFFF)], from: back, to: tip)
+            context.move(to: tip)
+            context.addLine(to: left)
+            context.addLine(to: back)
+            context.setFillColor(ink(0xFFFFFF, 0.94))
+            context.fillPath()
         }
+        shadow(circle(58), y: -7, blur: 10)
+        surface(57, [0xF7F7F8, 0x87878A, 0xDDDDDE, 0xF5F5F7, 0x808084])
+        surface(49, [0x808083, 0xF0F0F2, 0xABABAD, 0xFFFFFF], angle: 42)
+        surface(36, [0x09090B, 0x626265], angle: 95)
+        surface(32, [0x4A4A4F, 0x252529, 0x101011])
+        // A small four-stroke signature echoes the alternate menu mark.
+        context.setLineCap(.round)
+        context.setStrokeColor(ink(0xCECED1))
+        context.setLineWidth(13)
+        for (i, height) in [14.0, 29.0, 47.0, 23.0].enumerated() {
+            let x = 475 + CGFloat(i) * 21
+            context.move(to: CGPoint(x: x, y: 308))
+            context.addLine(to: CGPoint(x: x + height * 0.265, y: 308 + height))
+        }
+        context.strokePath()
     }
     return context.makeImage()!
 }

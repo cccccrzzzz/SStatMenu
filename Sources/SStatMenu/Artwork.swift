@@ -1,6 +1,6 @@
 import SwiftUI
 
-private extension Color {
+extension Color {
     init(rgb: Int) {
         self.init(.sRGB, red: Double((rgb >> 16) & 255) / 255,
                   green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
@@ -13,87 +13,125 @@ struct Palette {
 
     init(_ metric: Metric, scheme: ColorScheme, pressure: MemoryPressure? = nil) {
         let dark = scheme == .dark
-        let pair: (Int, Int) = switch metric {
-        case .cpu: dark ? (0x63E8D8, 0x62A6FF) : (0x007B77, 0x316AD4)
-        case .network: dark ? (0x77C8FF, 0xBD9AFF) : (0x0863BE, 0x7541C5)
-        case .disk: dark ? (0xFFBF80, 0xFD8294) : (0xA75016, 0xC13763)
-        case .memory:
-            switch pressure {
-            case .normal: dark ? (0x78ECB0, 0x2ECAC3) : (0x08764D, 0x057995)
-            case .warning: dark ? (0xFFDA6A, 0xFF9859) : (0x906000, 0xBA4B03)
-            case .critical: dark ? (0xFF8387, 0xFF659F) : (0xBE293B, 0xB42461)
-            case nil: dark ? (0xC7CAD4, 0x8E99AC) : (0x505969, 0x707885)
+        let silver = Color(white: dark ? 0.95 : 0.105)
+        edge = Color(white: dark ? 0.62 : 0.45)
+        if metric == .memory {
+            ink = switch pressure {
+            case .warning: Color(rgb: dark ? 0xFFD16A : 0x936100)
+            case .critical: Color(rgb: dark ? 0xFF888B : 0xBE293B)
+            case .normal: silver
+            case nil: edge
             }
+        } else {
+            ink = silver
         }
-        ink = Color(rgb: pair.0)
-        edge = Color(rgb: pair.1)
     }
 }
 
-/// The two rounded crests of the application icon, sized for the title bar.
-struct SignalMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
-        }
-        var path = Path()
-        path.move(to: point(0.02, 0.52))
-        path.addCurve(to: point(0.30, 0.07), control1: point(0.19, 0.52), control2: point(0.19, 0.07))
-        path.addCurve(to: point(0.54, 0.93), control1: point(0.41, 0.07), control2: point(0.43, 0.93))
-        path.addCurve(to: point(0.77, 0.27), control1: point(0.65, 0.93), control2: point(0.66, 0.27))
-        path.addCurve(to: point(0.98, 0.52), control1: point(0.85, 0.27), control2: point(0.85, 0.52))
-        return path
-    }
-}
-
-/// A still line engraving, separate from the time plot. Project threads wound
-/// around a bent ring. The four silhouettes are independent of sampled values.
-struct Filaments: View, Equatable {
-    let metric: Metric
-    let pressure: MemoryPressure?
+/// Both instruments map the same calibrated value onto 100 minor divisions.
+/// All dimensions are in points. There is no animation timer.
+struct InstrumentFace: View, Animatable {
+    nonisolated var fraction: Double?
+    let markings: [String]
+    let style: PanelStyle
     @Environment(\.colorScheme) private var scheme
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.metric == rhs.metric && lhs.pressure == rhs.pressure
+    nonisolated var animatableData: Double {
+        get { fraction ?? 0 }
+        set { if fraction != nil { fraction = newValue } }
     }
 
     var body: some View {
-        let palette = Palette(metric, scheme: scheme, pressure: pressure)
         Canvas { context, size in
-            let bright = scheme == .dark
-            let gradient = Gradient(colors: [palette.edge, palette.ink,
-                bright ? .white.opacity(0.92) : palette.ink.opacity(0.72), palette.edge])
-            let light = GraphicsContext.Shading.linearGradient(gradient,
-                startPoint: CGPoint(x: size.width * 0.08, y: size.height * 0.87),
-                endPoint: CGPoint(x: size.width * 0.94, y: size.height * 0.12))
-            let tau = Double.pi * 2
-            for strand in 0..<36 {
-                let phase = Double(strand) * tau / 36
-                var path = Path()
-                for step in 0..<112 {
-                    let t = Double(step) * tau / 112
-                    let twist = phase + (metric == .disk ? 0 : 2 * t)
-                    let radius = 0.337 + 0.094 * cos(twist)
-                    let x, y: Double
-                    if metric == .memory {
-                        // Interlocked loops, projected from a trefoil.
-                        x = 0.14 * (sin(t) + 2 * sin(2 * t)) + 0.064 * cos(twist)
-                        y = 0.145 * (cos(t) - 2 * cos(2 * t)) + 0.083 * sin(twist) + 0.10
-                    } else {
-                        x = radius * cos(t)
-                        let bend: Double = switch metric {
-                        case .cpu: 0.153 * sin(2 * t + 0.38) + 0.08
-                        case .network: 0.245 * sin(2 * t) - 0.16 * sin(t)
-                        default: 0.024 * cos(2 * t)
-                        }
-                        y = radius * sin(t) * 0.57 + 0.105 * sin(twist) + bend - 0.34 * x
-                    }
-                    let point = CGPoint(x: (0.5 + x) * size.width, y: (0.5 + y) * size.height)
-                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            let dark = scheme == .dark
+            let ink = Color(white: dark ? 0.97 : 0.105)
+            let label = Color(white: dark ? 0.80 : 0.28)
+            let metal = Gradient(colors: dark
+                ? [Color(white: 0.58), .white, Color(white: 0.79), .white]
+                : [Color(white: 0.36), Color(white: 0.11), Color(white: 0.32), .black])
+            let brush = GraphicsContext.Shading.linearGradient(
+                metal, startPoint: CGPoint(x: 51, y: 160), endPoint: CGPoint(x: size.width - 55, y: 44))
+            let round = style == .dial
+            let pivot = CGPoint(x: size.width / 2, y: 146)
+            let radius: CGFloat = 127
+            let initial = 150.0, sweep = 240.0
+            func position(_ fraction: Double, _ depth: CGFloat) -> CGPoint {
+                if !round {
+                    return CGPoint(x: 30 + (size.width - 60) * fraction, y: 157 + depth)
                 }
-                path.closeSubpath()
-                context.opacity = (bright ? 0.63 : 0.55) + 0.22 * cos(phase)
-                context.stroke(path, with: light, lineWidth: 0.6)
+                let angle = (initial + sweep * fraction) * .pi / 180
+                return CGPoint(x: pivot.x + (radius - depth) * cos(angle),
+                               y: pivot.y + (radius - depth) * sin(angle))
+            }
+            func track(_ fraction: Double, depth: CGFloat = 0) -> Path {
+                var line = Path()
+                if round {
+                    line.addArc(center: pivot, radius: radius - depth, startAngle: .degrees(initial),
+                                endAngle: .degrees(initial + sweep * fraction), clockwise: false)
+                } else {
+                    line.move(to: position(0, depth))
+                    line.addLine(to: position(fraction, depth))
+                }
+                return line
+            }
+
+            // The rail is edged by two thin reflections; the broad highlight is
+            // stationary, independent of both the pointer and the value trace.
+            let finish = Gradient(colors: dark
+                ? [0.17, 0.38, 0.23, 0.58, 0.27, 0.42, 0.15].map { Color(white: $0) }
+                : [0.74, 0.96, 0.70, 0.98, 0.76, 0.93, 0.66].map { Color(white: $0) })
+            let silver = GraphicsContext.Shading.linearGradient(finish,
+                startPoint: CGPoint(x: 44, y: 20), endPoint: CGPoint(x: size.width - 40, y: 165))
+            context.stroke(track(1), with: silver, style: StrokeStyle(lineWidth: 6.5, lineCap: .round))
+            context.stroke(track(1, depth: -3.2), with: .color(.white.opacity(dark ? 0.17 : 0.86)), lineWidth: 0.55)
+            context.stroke(track(1), with: .color(Color(white: dark ? 0.09 : 0.89)),
+                           style: StrokeStyle(lineWidth: 3.6, lineCap: .round))
+            if let fraction, fraction > 0 {
+                context.stroke(track(fraction), with: brush, style: StrokeStyle(lineWidth: 2.65, lineCap: .round))
+            }
+
+            var minor = Path(), half = Path(), major = Path()
+            for i in 0...100 {
+                let tick = Double(i) / 100
+                let prominent = i.isMultiple(of: 10)
+                let middle = i.isMultiple(of: 5)
+                let length: CGFloat = prominent ? 12 : (middle ? 7.5 : 4.5)
+                var mark = Path()
+                mark.move(to: position(tick, 7))
+                mark.addLine(to: position(tick, 7 + length))
+                if prominent { major.addPath(mark) }
+                else if middle { half.addPath(mark) }
+                else { minor.addPath(mark) }
+            }
+            context.stroke(minor, with: .color(ink.opacity(0.47)), lineWidth: 0.65)
+            context.stroke(half, with: .color(ink.opacity(0.68)), lineWidth: 1)
+            context.stroke(major, with: .color(ink.opacity(0.92)), lineWidth: 1.35)
+
+            for (i, string) in markings.enumerated() {
+                let f = Double(i) / Double(markings.count - 1)
+                let network = markings.count == 6
+                let numeral = Text(string).font(.system(size: network ? 9 : 10, weight: .medium, design: .monospaced))
+                    .foregroundColor(label)
+                context.draw(numeral, at: position(f, round ? (network ? 33 : 31) : 30), anchor: .center)
+            }
+
+            if let fraction {
+                let point = position(fraction, 0)
+                let tangent = round ? (initial + sweep * fraction) * .pi / 180 + .pi / 2 : 0
+                var cursor = context
+                cursor.translateBy(x: point.x, y: point.y)
+                cursor.rotate(by: .radians(tangent))
+                // A narrow polished arrowhead, with enough clearance to read
+                // the nearest major tick even when the two coincide.
+                var index = Path()
+                index.move(to: CGPoint(x: -3.7, y: -8))
+                index.addLine(to: CGPoint(x: 3.7, y: -8))
+                index.addLine(to: CGPoint(x: 0, y: 4))
+                index.closeSubpath()
+                cursor.stroke(index, with: .color(dark ? .black : .white),
+                              style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+                cursor.fill(index, with: .color(ink))
+                cursor.stroke(index, with: .color(ink), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
             }
         }
         .allowsHitTesting(false)

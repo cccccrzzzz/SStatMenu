@@ -2,46 +2,99 @@
 import AppKit
 import SwiftUI
 
-/// Render only the test app's view. No screen recording, desktop capture or sample fixtures.
-@MainActor func checkPanels(_ monitor: Monitor) async {
+/// Render the app's views with real samples and isolated preferences.
+@MainActor func checkPanels() async {
+    let domain = "SStatMenu.preview." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName: domain) else { exit(1) }
+    let monitor = Monitor(defaults: defaults)
+    let folder = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: ".build/panels")
     do {
-        let folder = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: ".build/panels")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let fullHistory = CommandLine.arguments.contains("--full-history")
-        try await Task.sleep(for: .seconds(fullHistory ? 64.0 : 4.5))
-        guard let current = monitor.latest, current.cpu != nil, current.memoryUsed != nil, current.diskFree != nil
+        let full = CommandLine.arguments.contains("--full-history")
+        monitor.start()
+        try await Task.sleep(for: .seconds(full ? 65.0 : Double(monitor.interval) + 1))
+        monitor.stop()
+        guard let sample = monitor.latest, sample.cpu != nil, sample.memoryUsed != nil, sample.diskFree != nil,
+              !full || monitor.history.samples.count == monitor.history.capacity
         else { throw CocoaError(.coderReadCorrupt) }
-        print("Pressure", current.memoryPressure?.label ?? "—", "compressed", Readout.capacity(current.compressed, ram: true),
-              "swap", Readout.capacity(current.swapUsed, ram: true), "samples", monitor.history.samples.count)
+        print("Pressure", sample.memoryPressure?.label ?? "—", "interval", monitor.interval,
+              "samples", monitor.history.samples.count, "memory", Readout.percent(sample.memoryRatio))
         for theme in [ColorScheme.light, .dark] {
-            for section in Metric.allCases.map(Optional.some) + [nil] {
-                monitor.showSettings = section == nil
-                monitor.selected = section ?? .cpu
-                let dashboard = Dashboard(monitor: monitor, openActivity: {}, quit: {})
-                    .background(theme == .dark ? Color(white: 0.12) : Color(white: 0.95))
-                    .environment(\.colorScheme, theme)
-                let host = NSHostingView(rootView: dashboard)
-                let size = host.fittingSize
-                guard size.width == 372, (365...520).contains(size.height) else {
-                    print("Invalid size", size)
-                    throw CocoaError(.coderInvalidValue)
+            let suffix = theme == .dark ? "dark" : "light"
+            for style in PanelStyle.allCases {
+                monitor.panelStyle = style
+                for section in Metric.allCases.map(Optional.some) + [nil] {
+                    monitor.showSettings = section == nil
+                    monitor.selected = section ?? monitor.mode.initialMetric
+                    let dashboard = Dashboard(monitor: monitor, openActivity: {}, quit: {})
+                        .background(theme == .dark ? Color(white: 0.12) : Color(white: 0.95))
+                        .environment(\.colorScheme, theme)
+                    let size = NSHostingView(rootView: dashboard).fittingSize
+                    guard size == Dashboard.size else {
+                        print("Invalid size", size)
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    let prefix = style == .dial ? "" : "ruler-"
+                    try render(dashboard, to: folder.appending(path: "\(prefix)\(section?.rawValue ?? "settings")-\(suffix).png"))
                 }
-                let renderer = ImageRenderer(content: dashboard)
-                renderer.scale = 2
-                renderer.proposedSize = ProposedViewSize(size)
-                guard let image = renderer.cgImage,
-                      let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-                else { throw CocoaError(.fileWriteUnknown) }
-                let destination = folder.appending(path: "\(section?.rawValue ?? "settings")-\(theme == .dark ? "dark" : "light").png")
-                try data.write(to: destination, options: .atomic)
-                print("Rendered \(destination.lastPathComponent) \(size)")
-
             }
         }
-        NSApp.terminate(nil)
+        try render(MenuProof(sample: sample), to: folder.appending(path: "menu.png"))
+        print("Rendered both appearances, both layouts and all menu glyphs")
     } catch {
+        defaults.removePersistentDomain(forName: domain)
         print("Panel check failed: \(error)")
         exit(1)
+    }
+    defaults.removePersistentDomain(forName: domain)
+    NSApp.terminate(nil)
+}
+
+@MainActor private func render(_ content: some View, to url: URL) throws {
+    let renderer = ImageRenderer(content: content)
+    renderer.scale = 2
+    guard let image = renderer.cgImage,
+          let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    else { throw CocoaError(.fileWriteUnknown) }
+    try png.write(to: url, options: .atomic)
+}
+
+/// Enlarged artwork above two strips with the measured 18 pt image and 2 pt gap.
+private struct MenuProof: View {
+    let sample: SystemSample
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(MenuGlyph.allCases) { glyph in
+                    VStack(spacing: 8) {
+                        let mark = MenuMark(glyph: glyph, mode: .memory, sample: sample)
+                        Image(nsImage: glyph.image(percent: mark.percent, side: 44)).renderingMode(.template)
+                        Text(glyph.label).font(.system(size: 12, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 112)
+            .foregroundStyle(Color(white: 0.095))
+            .background(LinearGradient(colors: [Color(white: 0.86), Color(white: 0.96)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+            ForEach([false, true], id: \.self) { dark in
+                HStack(spacing: 0) {
+                    ForEach(MenuGlyph.allCases) { glyph in
+                        HStack(spacing: 2) {
+                            Image(nsImage: MenuMark(glyph: glyph, mode: .memory, sample: sample).image)
+                                .renderingMode(.template)
+                            Text(StatusMode.memory.readout(sample)).font(.system(size: 12, weight: .medium).monospacedDigit())
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .frame(height: 38)
+                .foregroundStyle(dark ? Color.white : Color.black)
+                .background(dark ? Color(white: 0.11) : Color(white: 0.995))
+            }
+        }
+        .frame(width: 372)
     }
 }
 #endif

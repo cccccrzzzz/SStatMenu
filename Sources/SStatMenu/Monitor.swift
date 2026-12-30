@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+enum PanelStyle: String, CaseIterable, Identifiable {
+    case dial, ruler
+    var id: Self { self }
+    var label: String { self == .dial ? "表盘" : "标尺" }
+}
+
 enum Metric: String, CaseIterable, Identifiable {
     case cpu, memory, network, disk
     var id: Self { self }
@@ -10,14 +16,6 @@ enum Metric: String, CaseIterable, Identifiable {
         case .memory: "内存"
         case .network: "网络"
         case .disk: "系统盘"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .cpu: "cpu"
-        case .memory: "memorychip"
-        case .network: "network"
-        case .disk: "internaldrive"
         }
     }
     var title: String {
@@ -61,11 +59,11 @@ enum StatusMode: String, CaseIterable, Identifiable {
         case .network: "下载"
         }
     }
-    var symbol: String {
+    var initialMetric: Metric {
         switch self {
-        case .cpu, .icon: "waveform.path.ecg"
-        case .memory, .pressure: "memorychip"
-        case .network: "arrow.down"
+        case .cpu, .icon: .cpu
+        case .memory, .pressure: .memory
+        case .network: .network
         }
     }
     func readout(_ sample: SystemSample?) -> String {
@@ -88,6 +86,10 @@ extension SystemSample {
         guard let diskTotal, let diskFree, diskTotal > 0 else { return nil }
         return 1 - min(1, Double(diskFree) / Double(diskTotal))
     }
+    var diskUsed: UInt64? {
+        guard let diskTotal, let diskFree, diskTotal > 0 else { return nil }
+        return diskTotal - min(diskFree, diskTotal)
+    }
     // Pressure is categorical and has its own timeline.
     func continuousValue(for metric: Metric) -> Double? {
         switch metric {
@@ -97,6 +99,10 @@ extension SystemSample {
         case .disk: diskRatio
         }
     }
+}
+
+extension Array where Element == Double {
+    var mean: Double? { isEmpty ? nil : reduce(0, +) / Double(count) }
 }
 
 enum Readout {
@@ -124,15 +130,21 @@ enum Readout {
     }
 
     static func rate(_ bytes: Double?) -> String {
-        guard let bytes, bytes.isFinite, bytes >= 0 else { return "—" }
+        guard let parts = rateComponents(bytes) else { return "—" }
+        return parts.number + " " + parts.unit
+    }
+
+    static func rateComponents(_ bytes: Double?) -> (number: String, unit: String)? {
+        guard let bytes, bytes.isFinite, bytes >= 0 else { return nil }
         var scaled = bytes
         var unit = 0
         let labels = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"]
-        while scaled >= 1000, unit < labels.count - 1 {
+        // Promote before rounding a three-digit quantity to "1000".
+        while scaled >= 999.5, unit < labels.count - 1 {
             scaled /= 1000
             unit += 1
         }
-        return number(scaled, decimals: unit > 0 && scaled < 100 ? 1 : 0) + " " + labels[unit]
+        return (number(scaled, decimals: unit > 0 && scaled < 100 ? 1 : 0), labels[unit])
     }
 
     static func uptime(_ seconds: TimeInterval) -> String {
@@ -166,8 +178,61 @@ struct History {
     }
     func scale(for metric: Metric) -> Double {
         guard metric == .network else { return 1 }
-        let peak = samples.map { max($0.download ?? 0, $0.upload ?? 0) }.max() ?? 0
-        return max(1_000, peak * 1.12)
+        var peak = 0.0
+        for sample in samples {
+            if let down = sample.download, down.isFinite { peak = max(peak, down) }
+            if let up = sample.upload, up.isFinite { peak = max(peak, up) }
+        }
+        // The dial, timeline and tick labels share a 1 / 2 / 5 scale.
+        let target = max(1_000, peak)
+        let decade = pow(10, floor(log10(target)))
+        if target <= decade { return decade }
+        if target <= 2 * decade { return 2 * decade }
+        if target <= 5 * decade { return 5 * decade }
+        return 10 * decade
+    }
+}
+
+/// A pressure level never enters the continuous scale. RAM uses used / total.
+struct InstrumentReading: Equatable {
+    let fraction: Double?
+    let number: String
+    let unit: String
+    let markings: [String]
+
+    init(metric: Metric, history: History) {
+        let sample = history.samples.last
+        let rate = metric == .network
+        let ceiling = history.scale(for: metric)
+        let value = metric == .memory ? sample?.memoryRatio : sample?.continuousValue(for: metric)
+        if let value, value.isFinite, value >= 0, ceiling.isFinite, ceiling > 0 {
+            fraction = min(1, value / ceiling)
+            if rate, let parts = Readout.rateComponents(value) {
+                number = parts.number
+                unit = parts.unit
+            } else {
+                number = Readout.number(min(1, value) * 100)
+                unit = "%"
+            }
+        } else {
+            fraction = nil
+            number = "—"
+            unit = ""
+        }
+        if rate {
+            // The K/M/G suffix belongs to the tick itself, independently of
+            // the unit that is most readable for the instantaneous value.
+            markings = (0...5).map { division in
+                let bytes = ceiling * Double(division) / 5
+                let units = ["", "K", "M", "G", "T"]
+                var index = 0
+                var scaled = bytes
+                while scaled >= 1000, index < units.count - 1 { scaled /= 1000; index += 1 }
+                return Readout.number(scaled, decimals: scaled == scaled.rounded() ? 0 : 1) + units[index]
+            }
+        } else {
+            markings = (0...10).map { String($0 * 10) }
+        }
     }
 }
 
@@ -189,6 +254,15 @@ final class Monitor {
             onChange?()
         }
     }
+    var glyph: MenuGlyph {
+        didSet {
+            defaults.set(glyph.rawValue, forKey: "menuGlyph")
+            onChange?()
+        }
+    }
+    var panelStyle: PanelStyle {
+        didSet { defaults.set(panelStyle.rawValue, forKey: "panelStyle") }
+    }
     private(set) var interval: Int
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -198,7 +272,11 @@ final class Monitor {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        mode = StatusMode(rawValue: defaults.string(forKey: "statusMode") ?? "") ?? .cpu
+        let initialMode = StatusMode(rawValue: defaults.string(forKey: "statusMode") ?? "") ?? .cpu
+        mode = initialMode
+        glyph = MenuGlyph(rawValue: defaults.string(forKey: "menuGlyph") ?? "") ?? .dial
+        panelStyle = PanelStyle(rawValue: defaults.string(forKey: "panelStyle") ?? "") ?? .dial
+        selected = initialMode.initialMetric
         let saved = defaults.integer(forKey: "seconds")
         let initial = Self.intervals.contains(saved) ? saved : 2
         interval = initial
