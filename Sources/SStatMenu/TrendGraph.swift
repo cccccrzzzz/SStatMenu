@@ -4,6 +4,7 @@ struct TimelinePlot: View {
     let metric: Metric
     let history: History
     let palette: Palette
+    let labelColor: Color
     @Environment(\.colorScheme) private var scheme
     @State private var hoverFraction: CGFloat?
 
@@ -67,7 +68,7 @@ struct TimelinePlot: View {
                 Text("现在")
             }
             .font(.system(size: 10, weight: .medium).monospacedDigit())
-            .foregroundStyle(Color.primary.opacity(0.62))
+            .foregroundStyle(labelColor)
             .frame(height: 13)
             .padding(.leading, metric == .memory ? 32 : 0)
         }
@@ -77,7 +78,7 @@ struct TimelinePlot: View {
 
     private func trackLabel(_ title: String) -> some View {
         Text(title).font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(Color.primary.opacity(0.68))
+            .foregroundStyle(labelColor)
             .frame(width: 32, alignment: .leading)
     }
 

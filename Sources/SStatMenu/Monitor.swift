@@ -7,6 +7,12 @@ enum PanelStyle: String, CaseIterable, Identifiable {
     var label: String { self == .dial ? "表盘" : "标尺" }
 }
 
+enum PanelFinish: String, CaseIterable, Identifiable {
+    case glass, silver
+    var id: Self { self }
+    var label: String { self == .glass ? "玻璃" : "雾银" }
+}
+
 enum Metric: String, CaseIterable, Identifiable {
     case cpu, memory, network, disk
     var id: Self { self }
@@ -263,6 +269,9 @@ final class Monitor {
     var panelStyle: PanelStyle {
         didSet { defaults.set(panelStyle.rawValue, forKey: "panelStyle") }
     }
+    var finish: PanelFinish {
+        didSet { defaults.set(finish.rawValue, forKey: "panelFinish") }
+    }
     private(set) var interval: Int
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -276,6 +285,7 @@ final class Monitor {
         mode = initialMode
         glyph = MenuGlyph(rawValue: defaults.string(forKey: "menuGlyph") ?? "") ?? .dial
         panelStyle = PanelStyle(rawValue: defaults.string(forKey: "panelStyle") ?? "") ?? .dial
+        finish = PanelFinish(rawValue: defaults.string(forKey: "panelFinish") ?? "") ?? .glass
         selected = initialMode.initialMetric
         let saved = defaults.integer(forKey: "seconds")
         let initial = Self.intervals.contains(saved) ? saved : 2

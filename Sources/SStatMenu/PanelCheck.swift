@@ -21,26 +21,29 @@ import SwiftUI
               "samples", monitor.history.samples.count, "memory", Readout.percent(sample.memoryRatio))
         for theme in [ColorScheme.light, .dark] {
             let suffix = theme == .dark ? "dark" : "light"
-            for style in PanelStyle.allCases {
-                monitor.panelStyle = style
-                for section in Metric.allCases.map(Optional.some) + [nil] {
-                    monitor.showSettings = section == nil
-                    monitor.selected = section ?? monitor.mode.initialMetric
-                    let dashboard = Dashboard(monitor: monitor, openActivity: {}, quit: {})
-                        .background(theme == .dark ? Color(white: 0.12) : Color(white: 0.95))
-                        .environment(\.colorScheme, theme)
-                    let size = NSHostingView(rootView: dashboard).fittingSize
-                    guard size == Dashboard.size else {
-                        print("Invalid size", size)
-                        throw CocoaError(.coderInvalidValue)
+            for finish in PanelFinish.allCases {
+                monitor.finish = finish
+                for style in PanelStyle.allCases {
+                    monitor.panelStyle = style
+                    for section in Metric.allCases.map(Optional.some) + [nil] {
+                        monitor.showSettings = section == nil
+                        monitor.selected = section ?? monitor.mode.initialMetric
+                        let dashboard = Dashboard(monitor: monitor, openActivity: {}, quit: {})
+                            .background(theme == .dark ? Color(white: 0.12) : Color(white: 0.95))
+                            .environment(\.colorScheme, theme)
+                        let size = NSHostingView(rootView: dashboard).fittingSize
+                        guard size == Dashboard.size else {
+                            print("Invalid size", size)
+                            throw CocoaError(.coderInvalidValue)
+                        }
+                        let prefix = (finish == .silver ? "silver-" : "") + (style == .dial ? "" : "ruler-")
+                        try render(dashboard, to: folder.appending(path: "\(prefix)\(section?.rawValue ?? "settings")-\(suffix).png"))
                     }
-                    let prefix = style == .dial ? "" : "ruler-"
-                    try render(dashboard, to: folder.appending(path: "\(prefix)\(section?.rawValue ?? "settings")-\(suffix).png"))
                 }
             }
         }
         try render(MenuProof(sample: sample), to: folder.appending(path: "menu.png"))
-        print("Rendered both appearances, both layouts and all menu glyphs")
+        print("Rendered both appearances, finishes, layouts and all menu glyphs")
     } catch {
         defaults.removePersistentDomain(forName: domain)
         print("Panel check failed: \(error)")

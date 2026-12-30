@@ -199,6 +199,30 @@ func render(compact: Bool) -> CGImage {
             context.addLine(to: CGPoint(x: x + height * 0.265, y: 308 + height))
         }
         context.strokePath()
+
+        // A sapphire window sits over the face. Keep the reflection above
+        // the pivot and the scale clear at normal Finder sizes.
+        context.inside(circle(304)) {
+            let reflection = CGMutablePath()
+            reflection.move(to: CGPoint(x: 185, y: 442))
+            reflection.addCurve(to: CGPoint(x: 791, y: 795),
+                                control1: CGPoint(x: 338, y: 620),
+                                control2: CGPoint(x: 612, y: 540))
+            reflection.addLine(to: CGPoint(x: 830, y: 880))
+            reflection.addLine(to: CGPoint(x: 183, y: 869))
+            reflection.closeSubpath()
+            context.inside(reflection) {
+                context.wash([ink(0xEDF5FF, 0.30), ink(0xFFFFFF, 0.065), ink(0xFFFFFF, 0)],
+                             from: point(286, 133), to: point(158, -50))
+            }
+            context.glow(0xD9EBFF, 0.17, at: point(307, -63), radius: 200)
+            let lip = circle(300).copy(strokingWithWidth: 8, lineCap: .round, lineJoin: .round, miterLimit: 1)
+            context.inside(lip) {
+                context.wash([ink(0xFFFFFF, 0.86), ink(0xFFFFFF, 0.04), ink(0xFFFFFF, 0),
+                              ink(0xDAF2FF, 0.05), ink(0xE1F1FF, 0.61)],
+                             from: point(299, 135), to: point(299, -45))
+            }
+        }
     }
     return context.makeImage()!
 }

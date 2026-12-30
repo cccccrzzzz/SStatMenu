@@ -251,6 +251,7 @@ struct MonitorTests {
         #expect(monitor.mode == .cpu)
         #expect(monitor.glyph == .dial)
         #expect(monitor.panelStyle == .dial)
+        #expect(monitor.finish == .glass)
         monitor.glyph = .orbit
         monitor.panelStyle = .ruler
         #expect(Monitor(defaults: defaults).glyph == .orbit)
@@ -269,6 +270,50 @@ struct MonitorTests {
         #expect(StatusMode.icon.readout(nil).isEmpty)
         for icon in ["slider.horizontal.3", "clock", "checkmark", "arrow.up.right", "arrow.up"] {
             #expect(NSImage(systemSymbolName: icon, accessibilityDescription: nil) != nil)
+        }
+    }
+
+    @Test @MainActor func finishIsIndependentOfExistingPreferences() throws {
+        let domain = "SStatMenu-test-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set("memory", forKey: "statusMode")
+        defaults.set(5, forKey: "seconds")
+        defaults.set("orbit", forKey: "menuGlyph")
+        defaults.set("ruler", forKey: "panelStyle")
+        let monitor = Monitor(defaults: defaults)
+        #expect(monitor.finish == .glass)
+        monitor.finish = .silver
+        let restored = Monitor(defaults: defaults)
+        #expect(restored.finish == .silver)
+        #expect(restored.interval == 5)
+        #expect(restored.mode == .memory && restored.selected == .memory)
+        #expect(restored.glyph == .orbit && restored.panelStyle == .ruler)
+        for finish in PanelFinish.allCases {
+            restored.finish = finish
+            #expect(PanelSurface(finish, reduceTransparency: true) == .opaque)
+            #expect(Monitor(defaults: defaults).finish == finish)
+        }
+        defaults.set("unknown", forKey: "panelFinish")
+        #expect(Monitor(defaults: defaults).finish == .glass)
+    }
+
+    @Test @MainActor func glassTransmitsTheBackdropAndAccessibilityCanBlockIt() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            func opacity(_ finish: PanelFinish, reduced: Bool = false) throws -> CGFloat {
+                let surface = PanelSurface(finish, reduceTransparency: reduced)
+                let view = PanelBackground(surface: surface).frame(width: 64, height: 64)
+                    .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                let bitmap = try NSBitmapImageRep(cgImage: #require(renderer.cgImage))
+                return try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
+                    .alphaComponent
+            }
+            let glass = try opacity(.glass)
+            #expect(glass > 0.30 && glass < 0.85)
+            #expect(try opacity(.silver) > glass)
+            #expect(try opacity(.glass, reduced: true) == 1)
+            #expect(try opacity(.silver, reduced: true) == 1)
         }
     }
 }

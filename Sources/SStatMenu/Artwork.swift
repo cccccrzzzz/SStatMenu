@@ -34,6 +34,7 @@ struct InstrumentFace: View, Animatable {
     nonisolated var fraction: Double?
     let markings: [String]
     let style: PanelStyle
+    var glass = false
     @Environment(\.colorScheme) private var scheme
 
     nonisolated var animatableData: Double {
@@ -45,7 +46,7 @@ struct InstrumentFace: View, Animatable {
         Canvas { context, size in
             let dark = scheme == .dark
             let ink = Color(white: dark ? 0.97 : 0.105)
-            let label = Color(white: dark ? 0.80 : 0.28)
+            let label = Color(white: dark ? (glass ? 0.94 : 0.80) : (glass ? 0.15 : 0.28))
             let metal = Gradient(colors: dark
                 ? [Color(white: 0.58), .white, Color(white: 0.79), .white]
                 : [Color(white: 0.36), Color(white: 0.11), Color(white: 0.32), .black])

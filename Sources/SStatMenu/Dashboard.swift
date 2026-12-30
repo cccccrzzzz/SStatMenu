@@ -7,14 +7,21 @@ struct Dashboard: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var hovered: Metric?
     @Namespace private var selection
 
     private var selected: Metric { monitor.selected }
     private var sample: SystemSample? { monitor.latest }
     private var dark: Bool { scheme == .dark }
+    private var surface: PanelSurface { PanelSurface(monitor.finish, reduceTransparency: reduceTransparency) }
+    private var glass: Bool { surface == .glass }
     private var ink: Color { Color(white: dark ? 0.95 : 0.09) }
-    private var muted: Color { Color(white: dark ? 0.72 : 0.36) }
+    private var muted: Color {
+        if contrast == .increased { return ink }
+        if glass { return Color(white: dark ? 0.91 : 0.17) }
+        return Color(white: dark ? 0.72 : 0.36)
+    }
     private var palette: Palette { Palette(selected, scheme: scheme, pressure: sample?.memoryPressure) }
     private var transition: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.18) }
     private static let volume = (try? URL(filePath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName) ?? "启动卷"
@@ -28,21 +35,18 @@ struct Dashboard: View {
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .foregroundStyle(ink)
         .background {
-            ZStack {
-                Color(white: dark ? 0.064 : 0.937).opacity(reduceTransparency ? 1 : 0.92)
-                RadialGradient(colors: [Color(white: dark ? 0.16 : 1).opacity(0.90), .clear],
-                               center: UnitPoint(x: 0.5, y: 0.26), startRadius: 28, endRadius: 200)
-                LinearGradient(colors: [.white.opacity(dark ? 0.038 : 0.22), .clear, .clear],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-            .allowsHitTesting(false)
+            // Let AppKit clip the background through the popover's arrow,
+            // keeping all interactive content within the normal content rect.
+            PanelBackground(surface: surface)
+                .padding(-20)
+                .allowsHitTesting(false)
         }
     }
 
     private var dashboard: some View {
         VStack(spacing: 0) {
             instrument
-            TimelinePlot(metric: selected, history: monitor.history, palette: palette)
+            TimelinePlot(metric: selected, history: monitor.history, palette: palette, labelColor: muted)
                 .frame(height: 83)
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
@@ -59,7 +63,12 @@ struct Dashboard: View {
         let reading = InstrumentReading(metric: selected, history: monitor.history)
         let dial = monitor.panelStyle == .dial
         return ZStack(alignment: .top) {
-            InstrumentFace(fraction: reading.fraction, markings: reading.markings, style: monitor.panelStyle)
+            if glass {
+                InstrumentLens(style: monitor.panelStyle)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            InstrumentFace(fraction: reading.fraction, markings: reading.markings, style: monitor.panelStyle,
+                           glass: glass)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: reading.fraction)
                 // Never sweep from a missing sample or across different network scales.
                 .id(reading.fraction == nil ? [] : reading.markings)
@@ -236,18 +245,19 @@ struct Dashboard: View {
         HStack(spacing: 1) {
             ForEach(Metric.allCases) { metric in
                 let active = metric == selected
-                let foreground = active ? Color(white: dark ? 0.09 : 0.99) : ink
+                let inverted = active && (!glass || dark)
+                let foreground = inverted ? Color(white: dark ? 0.09 : 0.99) : ink
                 Button {
                     withAnimation(transition) { monitor.selected = metric }
                 } label: {
                     VStack(spacing: 5) {
                         Text(metric == .network ? "下载" : metric.label)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(active ? foreground.opacity(0.82) : muted)
+                            .foregroundStyle(active ? foreground.opacity(glass ? 0.92 : 0.82) : muted)
                         HStack(spacing: 4) {
                             if metric == .memory, let pressure = sample?.memoryPressure {
                                 // The selected segment reverses the background's polarity.
-                                let surface: ColorScheme = active ? (dark ? .light : .dark) : scheme
+                                let surface: ColorScheme = inverted ? (dark ? .light : .dark) : scheme
                                 let dot = Palette(.memory, scheme: surface, pressure: pressure).ink
                                 Circle().fill(pressure == .normal ? foreground : dot).frame(width: 5, height: 5)
                             }
@@ -261,7 +271,10 @@ struct Dashboard: View {
                     .frame(height: 54)
                     .contentShape(.rect(cornerRadius: 16))
                     .background {
-                        if active {
+                        if active && glass {
+                            GlassSelection(shape: RoundedRectangle(cornerRadius: 16))
+                                .matchedGeometryEffect(id: "selectedMetric", in: selection)
+                        } else if active {
                             RoundedRectangle(cornerRadius: 16)
                                 .fill(LinearGradient(colors: [Color(white: dark ? 1 : 0.26),
                                                               Color(white: dark ? 0.78 : 0.075)],
@@ -289,6 +302,9 @@ struct Dashboard: View {
         }
         .padding(5)
         .frame(width: 344)
+        .background {
+            if glass { RoundedRectangle(cornerRadius: 21).fill(.black.opacity(0.075)) }
+        }
         .glassEffect(.regular, in: .rect(cornerRadius: 21))
     }
 
@@ -323,7 +339,7 @@ struct Dashboard: View {
     private var preferences: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            VStack(alignment: .leading, spacing: 23) {
+            VStack(alignment: .leading, spacing: 13) {
                 setting("菜单栏图标") {
                     ForEach(MenuGlyph.allCases) { glyph in
                         option(active: monitor.glyph == glyph) {
@@ -352,6 +368,13 @@ struct Dashboard: View {
                         } label: { Text(style.label) }
                     }
                 }
+                setting("面板材质", note: reduceTransparency ? "系统已开启「减少透明度」" : nil) {
+                    ForEach(PanelFinish.allCases) { finish in
+                        option(active: monitor.finish == finish) {
+                            monitor.finish = finish
+                        } label: { Text(finish.label) }
+                    }
+                }
                 setting("刷新间隔") {
                     ForEach(Monitor.intervals, id: \.self) { seconds in
                         option(active: monitor.interval == seconds) {
@@ -360,24 +383,37 @@ struct Dashboard: View {
                     }
                 }
             }
-            .padding(.horizontal, 18).padding(.top, 25)
+            .padding(.horizontal, 18).padding(.top, 10)
             Spacer()
             HStack {
                 Text("S Stat Menu  " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "开发版"))
                     .foregroundStyle(muted)
                 Spacer()
-                Button("退出应用", action: quit).buttonStyle(.glass).controlSize(.small)
+                Button(action: quit) {
+                    Text("退出应用").padding(.horizontal, 11)
+                        .frame(height: 24).contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
             .font(.system(size: 11))
             .padding(.horizontal, 21).padding(.bottom, 17)
         }
     }
 
-    private func setting<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func setting<Content: View>(_ title: String, note: String? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.system(size: 12, weight: .medium)).padding(.leading, 4)
+            HStack(spacing: 8) {
+                Text(title).font(.system(size: 12, weight: .medium))
+                if let note {
+                    Text(note).font(.system(size: 10.5)).foregroundStyle(muted)
+                }
+            }
+            .padding(.leading, 4)
             HStack(spacing: 0, content: content)
                 .padding(3)
+                .background { if glass { Capsule().fill(.black.opacity(0.075)) } }
                 .glassEffect(.regular, in: .capsule)
         }
     }
@@ -387,9 +423,16 @@ struct Dashboard: View {
         Button(action: action) {
             HStack(spacing: 5, content: label)
                 .font(.system(size: 12, weight: active ? .semibold : .regular))
+                .foregroundStyle(glass && active ? Color(white: 0.08) : ink)
                 .lineLimit(1).minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity).frame(height: 31)
-                .background { if active { Capsule().fill(ink.opacity(dark ? 0.16 : 0.09)) } }
+                .background {
+                    if active && glass {
+                        GlassSelection(shape: Capsule())
+                    } else if active {
+                        Capsule().fill(ink.opacity(dark ? 0.16 : 0.09))
+                    }
+                }
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
