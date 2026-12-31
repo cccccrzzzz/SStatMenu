@@ -2,6 +2,41 @@
 import AppKit
 import SwiftUI
 
+/// Exercise actual button hit testing in this debug process without moving the cursor.
+@MainActor func checkMetricSwitches(_ popover: NSPopover, monitor: Monitor) async -> Bool {
+    guard let view = popover.contentViewController?.view, let window = view.window else { return false }
+    // The cyclic sequence includes every ordered pair, including repeated clicks.
+    let cycle: [Metric] = [.cpu, .cpu, .memory, .cpu, .network, .cpu, .disk, .memory,
+                           .memory, .network, .memory, .disk, .network, .network, .disk, .disk]
+    let left = view.bounds.midX - MetricStrip.width / 2 + MetricStrip.inset
+    let bottom = Dashboard.footerHeight + MetricStrip.height / 2
+    var count = 0
+    for offset in [0.5, 0.1, 0.9] as [CGFloat] {
+        for target in cycle {
+            guard let index = Metric.allCases.firstIndex(of: target) else { return false }
+            let x = left + (CGFloat(index) + offset) * MetricStrip.cellWidth
+            let point = NSPoint(x: x, y: view.isFlipped ? view.bounds.maxY - bottom : bottom)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: count, clickCount: 1, pressure: 1
+                ) else { return false }
+                NSApp.postEvent(event, atStart: false)
+            }
+            count += 1
+            try? await Task.sleep(for: .milliseconds(40))
+            guard popover.isShown, popover.contentSize == Dashboard.size,
+                  monitor.selected == target, !monitor.showSettings else {
+                print("Switch failed", count, "expected", target, "found", monitor.selected, popover.contentSize)
+                return false
+            }
+        }
+    }
+    print("Verified", count, "metric clicks in the open popover")
+    return true
+}
+
 /// Render the app's views with real samples and isolated preferences.
 @MainActor func checkPanels() async {
     let domain = "SStatMenu.preview." + UUID().uuidString

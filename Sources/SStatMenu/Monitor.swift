@@ -201,6 +201,14 @@ struct History {
 
 /// A pressure level never enters the continuous scale. RAM uses used / total.
 struct InstrumentReading: Equatable {
+    /// Only adjacent samples from the same instrument and scale can interpolate.
+    /// CPU, memory and disk share markings but have independent needles.
+    struct Scale: Hashable {
+        let metric: Metric
+        let ceiling: Double?
+    }
+
+    let scale: Scale
     let fraction: Double?
     let number: String
     let unit: String
@@ -225,6 +233,7 @@ struct InstrumentReading: Equatable {
             number = "—"
             unit = ""
         }
+        scale = Scale(metric: metric, ceiling: fraction == nil ? nil : ceiling)
         if rate {
             // The K/M/G suffix belongs to the tick itself, independently of
             // the unit that is most readable for the instantaneous value.

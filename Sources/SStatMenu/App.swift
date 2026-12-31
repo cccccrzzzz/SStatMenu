@@ -49,7 +49,8 @@ struct SStatMenuApp {
         updateButton()
         monitor.start()
         #if DEBUG
-        if CommandLine.arguments.contains("--check-popover") {
+        let checkSwitches = CommandLine.arguments.contains("--check-switches")
+        if checkSwitches || CommandLine.arguments.contains("--check-popover") {
             Task {
                 try? await Task.sleep(for: .milliseconds(400))
                 popover.animates = false
@@ -64,12 +65,17 @@ struct SStatMenuApp {
                     print("Glyph", cell.imageRect(forBounds: button.bounds),
                           "readout", cell.titleRect(forBounds: button.bounds))
                 }
+                if checkSwitches {
+                    guard await checkMetricSwitches(popover, monitor: monitor) else { exit(1) }
+                }
+                let selected = monitor.selected
                 popover.performClose(nil)
                 try? await Task.sleep(for: .milliseconds(100))
                 guard !popover.isShown, popover.contentViewController == nil else { exit(1) }
                 show()
                 try? await Task.sleep(for: .milliseconds(150))
-                guard popover.isShown, popover.contentSize == Dashboard.size else { exit(1) }
+                guard popover.isShown, popover.contentSize == Dashboard.size,
+                      monitor.selected == selected else { exit(1) }
                 print("Released and reopened the dashboard")
                 popover.performClose(nil)
                 NSApp.terminate(nil)

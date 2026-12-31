@@ -8,8 +8,6 @@ struct Dashboard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var hovered: Metric?
-    @Namespace private var selection
 
     private var selected: Metric { monitor.selected }
     private var sample: SystemSample? { monitor.latest }
@@ -23,10 +21,10 @@ struct Dashboard: View {
         return Color(white: dark ? 0.72 : 0.36)
     }
     private var palette: Palette { Palette(selected, scheme: scheme, pressure: sample?.memoryPressure) }
-    private var transition: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.18) }
     private static let volume = (try? URL(filePath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName) ?? "启动卷"
 
     static let size = CGSize(width: 372, height: 470)
+    static let footerHeight: CGFloat = 36
 
     var body: some View {
         Group {
@@ -47,6 +45,7 @@ struct Dashboard: View {
         VStack(spacing: 0) {
             instrument
             TimelinePlot(metric: selected, history: monitor.history, palette: palette, labelColor: muted)
+                .id(selected)
                 .frame(height: 83)
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
@@ -54,8 +53,9 @@ struct Dashboard: View {
                 .frame(height: 54)
                 .padding(.top, 4)
                 .padding(.horizontal, 16)
-            switcher.padding(.top, 7)
-            footer.frame(height: 36)
+            MetricStrip(selected: selected, sample: sample, glass: glass, select: selectMetric)
+                .padding(.top, 7)
+            footer.frame(height: Self.footerHeight)
         }
     }
 
@@ -70,8 +70,8 @@ struct Dashboard: View {
             InstrumentFace(fraction: reading.fraction, markings: reading.markings, style: monitor.panelStyle,
                            glass: glass)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: reading.fraction)
-                // Never sweep from a missing sample or across different network scales.
-                .id(reading.fraction == nil ? [] : reading.markings)
+                .id(reading.scale)
+                .transition(.identity)
             VStack(spacing: 0) {
                 Text(instrumentTitle)
                     .font(.system(size: 12, weight: .medium)).tracking(1.3)
@@ -81,7 +81,7 @@ struct Dashboard: View {
                     Text(reading.number)
                         .font(.system(size: dial ? 48 : 52, weight: .regular).monospacedDigit())
                         .tracking(-1.7)
-                        .contentTransition(.numericText())
+                        .contentTransition(.identity)
                     Text(reading.unit)
                         .font(.system(size: selected == .network ? 14 : 19, weight: .medium))
                         .foregroundStyle(muted)
@@ -125,7 +125,7 @@ struct Dashboard: View {
             }
             Spacer()
             Button {
-                withAnimation(transition) { monitor.showSettings.toggle() }
+                monitor.showSettings.toggle()
             } label: {
                 Image(systemName: monitor.showSettings ? "checkmark" : "slider.horizontal.3")
                     .font(.system(size: 13, weight: .medium))
@@ -241,80 +241,13 @@ struct Dashboard: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var switcher: some View {
-        HStack(spacing: 1) {
-            ForEach(Metric.allCases) { metric in
-                let active = metric == selected
-                let inverted = active && (!glass || dark)
-                let foreground = inverted ? Color(white: dark ? 0.09 : 0.99) : ink
-                Button {
-                    withAnimation(transition) { monitor.selected = metric }
-                } label: {
-                    VStack(spacing: 5) {
-                        Text(metric == .network ? "下载" : metric.label)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(active ? foreground.opacity(glass ? 0.92 : 0.82) : muted)
-                        HStack(spacing: 4) {
-                            if metric == .memory, let pressure = sample?.memoryPressure {
-                                // The selected segment reverses the background's polarity.
-                                let surface: ColorScheme = inverted ? (dark ? .light : .dark) : scheme
-                                let dot = Palette(.memory, scheme: surface, pressure: pressure).ink
-                                Circle().fill(pressure == .normal ? foreground : dot).frame(width: 5, height: 5)
-                            }
-                            Text(summary(metric))
-                                .font(.system(size: 13, weight: .medium).monospacedDigit())
-                                .lineLimit(1).minimumScaleFactor(0.72)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .foregroundStyle(foreground)
-                    .frame(height: 54)
-                    .contentShape(.rect(cornerRadius: 16))
-                    .background {
-                        if active && glass {
-                            GlassSelection(shape: RoundedRectangle(cornerRadius: 16))
-                                .matchedGeometryEffect(id: "selectedMetric", in: selection)
-                        } else if active {
-                            RoundedRectangle(cornerRadius: 16)
-                                .fill(LinearGradient(colors: [Color(white: dark ? 1 : 0.26),
-                                                              Color(white: dark ? 0.78 : 0.075)],
-                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 16)
-                                        .strokeBorder(.white.opacity(dark ? 0.75 : 0.1), lineWidth: 0.7)
-                                }
-                                .matchedGeometryEffect(id: "selectedMetric", in: selection)
-                        } else if hovered == metric {
-                            RoundedRectangle(cornerRadius: 16).fill(ink.opacity(0.055))
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    if inside { hovered = metric }
-                    else if hovered == metric { hovered = nil }
-                }
-                .accessibilityLabel(metric == .network ? "网络下载" : metric.title)
-                .accessibilityValue(summary(metric))
-                .accessibilityAddTraits(active ? .isSelected : [])
-                .help(metric == .network ? "下载 \(summary(metric))，上传 \(Readout.rate(sample?.upload))" : "查看\(metric.title)")
-            }
-        }
-        .padding(5)
-        .frame(width: 344)
-        .background {
-            if glass { RoundedRectangle(cornerRadius: 21).fill(.black.opacity(0.075)) }
-        }
-        .glassEffect(.regular, in: .rect(cornerRadius: 21))
-    }
-
-    private func summary(_ metric: Metric) -> String {
-        switch metric {
-        case .cpu: Readout.percent(sample?.cpu)
-        case .memory: sample?.memoryPressure?.label ?? "—"
-        case .network: Readout.rate(sample?.download)
-        case .disk: Readout.percent(sample?.diskRatio)
-        }
+    private func selectMetric(_ metric: Metric) {
+        guard monitor.selected != metric else { return }
+        // One update for the unit, scale, pointer, trace and statistics.
+        // Animations for live samples are independent of this selection.
+        var change = Transaction(animation: nil)
+        change.disablesAnimations = true
+        withTransaction(change) { monitor.selected = metric }
     }
 
     private var footer: some View {
@@ -356,7 +289,7 @@ struct Dashboard: View {
                     ForEach(StatusMode.allCases) { mode in
                         option(active: monitor.mode == mode) {
                             monitor.mode = mode
-                            monitor.selected = mode.initialMetric
+                            selectMetric(mode.initialMetric)
                         } label: { Text(mode.shortLabel) }
                         .accessibilityLabel(mode.label)
                     }
@@ -364,7 +297,7 @@ struct Dashboard: View {
                 setting("仪表样式") {
                     ForEach(PanelStyle.allCases) { style in
                         option(active: monitor.panelStyle == style) {
-                            withAnimation(transition) { monitor.panelStyle = style }
+                            monitor.panelStyle = style
                         } label: { Text(style.label) }
                     }
                 }

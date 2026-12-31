@@ -223,6 +223,40 @@ struct MonitorTests {
         #expect(InstrumentReading(metric: .cpu, history: history).fraction == 0)
     }
 
+    @Test func interpolationRequiresTheSameMetricAndScale() {
+        var history = History(interval: 5)
+        func scale(_ metric: Metric) -> InstrumentReading.Scale {
+            InstrumentReading(metric: metric, history: history).scale
+        }
+        let waiting = scale(.cpu)
+        history.record(point(0.35, down: 1_200_000))
+        let cpu = scale(.cpu), network = scale(.network)
+        #expect(cpu != waiting)
+        #expect(Set(Metric.allCases.map(scale)).count == Metric.allCases.count)
+        history.record(point(0.8, down: 1_600_000))
+        #expect(cpu == scale(.cpu))
+        #expect(network == scale(.network))
+        history.record(point(nil, down: 1_600_000, up: 3_200_000))
+        #expect(network != scale(.network))
+        #expect(waiting == scale(.cpu))
+    }
+
+    @Test func metricKeysShowPressureAndKeepUnitsWithTheirValues() {
+        let sample = point(1, down: 999_500, pressure: .warning)
+        #expect(MetricSummary(.cpu, sample: sample).text == "100%")
+        #expect(MetricSummary(.memory, sample: sample).text == "警告")
+        #expect(MetricSummary(.disk, sample: sample).text == "80%")
+        let speed = MetricSummary(.network, sample: sample)
+        #expect(speed.value == "1.0" && speed.unit == "MB/s")
+        #expect(speed.text == Readout.rate(sample.download))
+        for metric in Metric.allCases {
+            let empty = MetricSummary(metric, sample: nil)
+            #expect(empty.text == "—" && empty.unit.isEmpty && empty.pressure == nil)
+            #expect(MetricSummary(metric, sample: sample).pressure == (metric == .memory ? .warning : nil))
+        }
+        #expect(MetricSummary(.memory, sample: point(0.1)).text == "—")
+    }
+
     @Test func networkDialKeepsDistinctLabelsAcrossUnitBoundaries() {
         var history = History(interval: 5)
         history.record(point(0.1, down: 1_500_000, up: 200))
@@ -268,7 +302,8 @@ struct MonitorTests {
         #expect(Monitor(defaults: defaults).interval == 5)
         #expect(StatusMode.memory.readout(point(nil)) == "75%")
         #expect(StatusMode.icon.readout(nil).isEmpty)
-        for icon in ["slider.horizontal.3", "clock", "checkmark", "arrow.up.right", "arrow.up"] {
+        let icons = ["slider.horizontal.3", "clock", "checkmark", "arrow.up.right", "arrow.up"]
+        for icon in icons + Metric.allCases.map(\.symbol) {
             #expect(NSImage(systemSymbolName: icon, accessibilityDescription: nil) != nil)
         }
     }

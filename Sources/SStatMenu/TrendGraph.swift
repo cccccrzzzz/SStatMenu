@@ -73,7 +73,6 @@ struct TimelinePlot: View {
             .padding(.leading, metric == .memory ? 32 : 0)
         }
         .onChange(of: history.interval) { hoverFraction = nil }
-        .onChange(of: metric) { hoverFraction = nil }
     }
 
     private func trackLabel(_ title: String) -> some View {
