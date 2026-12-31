@@ -27,6 +27,8 @@ install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 xcrun swift Scripts/MakeIcon.swift "$stage/AppIcon.iconset"
 iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
+# Keep local build paths and private symbols out of the distribution.
+strip -x "$app/Contents/MacOS/$product"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --verbose=2 "$app"
 
